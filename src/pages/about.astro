@@ -68,16 +68,18 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
           </div>
         </div>
         <div data-tilt-controls hidden class="not-prose">
-          <button
-            type="button"
-            aria-describedby="about-tilt-hint"
-            class="min-h-11 cursor-pointer rounded-md border border-current px-3 py-2 text-sm font-medium text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:cursor-default dark:text-orange-300"
-          >
-            Tilt to explore
-          </button>
-          <p id="about-tilt-hint" role="status" class="mt-1 text-sm">
-            See the photo in depth by tilting your phone.
-          </p>
+          <div class="flex items-center gap-2.5 text-xs text-gray-600 dark:text-gray-400">
+            <button
+              type="button"
+              aria-describedby="about-tilt-hint"
+              class="min-h-11 min-w-11 shrink-0 cursor-pointer text-left font-medium underline decoration-1 underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:cursor-default aria-disabled:no-underline"
+            >
+              Tilt to explore
+            </button>
+            <p id="about-tilt-hint" role="status" tabindex="-1">
+              See the photo in depth.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -143,6 +145,7 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
     | "denied"
     | "unavailable" = "off";
   let tiltAttempt: AbortController | undefined;
+  let tiltProbe: AbortController | undefined;
 
   function canOfferTilt() {
     return (
@@ -157,36 +160,28 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
     controls.hidden = !canOfferTilt() || !parallaxLibrary;
     const [label, message, disabled] = (
       {
-        off: [
-          "Tilt to explore",
-          "See the photo in depth by tilting your phone.",
-          false,
-        ],
-        requesting: [
-          "Tilt to explore",
-          "Allow motion access to try the effect.",
-          true,
-        ],
+        off: ["Tilt to explore", "See the photo in depth.", false],
+        requesting: ["Tilt to explore", "Allow motion access to try it.", true],
         checking: ["Tilt to explore", "Checking for phone motion…", true],
-        on: ["Turn off motion", "Tilt your phone to move the photo.", false],
-        denied: [
-          "Tilt unavailable",
-          "Motion access wasn’t granted. You can still view the photo.",
-          true,
-        ],
+        on: ["", "Tilt your phone to explore.", false],
+        denied: ["Tilt unavailable", "Motion access wasn’t granted.", true],
         unavailable: [
           "Tilt unavailable",
-          "The motion effect isn’t available on this device.",
+          "Motion isn’t available on this device.",
           true,
         ],
       } as const
     )[tiltState];
+    const restoreFocus =
+      tiltState === "on" && document.activeElement === tiltButton;
     tiltButton.textContent = label;
+    tiltButton.hidden = tiltState === "on";
     hint.textContent = message;
     tiltButton.setAttribute("aria-disabled", String(disabled));
+    if (restoreFocus) hint.focus({ preventScroll: true });
   }
 
-  function waitForOrientation(signal: AbortSignal) {
+  function waitForOrientation(signal: AbortSignal, timeoutMs?: number) {
     return new Promise<boolean>((resolve) => {
       function finish(received: boolean) {
         clearTimeout(timeout);
@@ -201,46 +196,57 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
         if (Number.isFinite(event.beta) && Number.isFinite(event.gamma))
           finish(true);
       }
-      const timeout = window.setTimeout(onAbort, 2500);
+      const timeout =
+        timeoutMs === undefined
+          ? undefined
+          : window.setTimeout(onAbort, timeoutMs);
       window.addEventListener("deviceorientation", onOrientation);
       signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 
-  async function toggleTilt() {
-    if (!canOfferTilt() || !parallaxLibrary) return;
-    if (tiltState === "on") {
-      tiltState = "off";
-    } else if (tiltState === "off") {
-      const attempt = new AbortController();
-      tiltAttempt = attempt;
-      tiltState = "requesting";
-      // Invoke before yielding so iOS sees the button's user gesture.
-      const current = parallaxLibrary.getGyroPermission();
-      const permission =
-        current === "prompt"
-          ? parallaxLibrary.requestGyroPermission()
-          : current;
+  async function checkExistingMotion() {
+    if (!canOfferTilt() || tiltProbe || tiltState !== "off") return;
+    // A usable reading proves this page already has access, without asking again.
+    const probe = new AbortController();
+    tiltProbe = probe;
+    const received = await waitForOrientation(probe.signal);
+    if (!received || probe.signal.aborted) return;
+    tiltState = "on";
+    void updateParallax();
+  }
+
+  async function enableTilt() {
+    if (!canOfferTilt() || !parallaxLibrary || tiltState !== "off") return;
+    tiltProbe?.abort();
+    const attempt = new AbortController();
+    tiltAttempt = attempt;
+    tiltState = "requesting";
+    // Invoke before yielding so iOS sees the button's user gesture.
+    const current = parallaxLibrary.getGyroPermission();
+    const permission =
+      current === "prompt" ? parallaxLibrary.requestGyroPermission() : current;
+    updateControls();
+    const result = await permission;
+    if (attempt.signal.aborted) return;
+    if (result === "granted" || result === "not-required") {
+      tiltState = "checking";
       updateControls();
-      const result = await permission;
+      const receivedReading = await waitForOrientation(attempt.signal, 2500);
       if (attempt.signal.aborted) return;
-      if (result === "granted" || result === "not-required") {
-        tiltState = "checking";
-        updateControls();
-        const receivedReading = await waitForOrientation(attempt.signal);
-        if (attempt.signal.aborted) return;
-        tiltState = receivedReading ? "on" : "unavailable";
-      } else {
-        tiltState = result === "denied" ? "denied" : "unavailable";
-      }
-      tiltAttempt = undefined;
+      tiltState = receivedReading ? "on" : "unavailable";
     } else {
-      return;
+      tiltState = result === "denied" ? "denied" : "unavailable";
     }
+    tiltAttempt = undefined;
     void updateParallax();
   }
 
   async function updateParallax() {
+    if (!canOfferTilt()) {
+      tiltProbe?.abort();
+      tiltProbe = undefined;
+    }
     if (!canOfferTilt() && (tiltState === "on" || tiltAttempt)) {
       tiltAttempt?.abort();
       tiltAttempt = undefined;
@@ -254,6 +260,7 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
       }
     }
     updateControls();
+    void checkExistingMotion();
     const trigger =
       !motion.matches || !navigator.gpu
         ? null
@@ -321,7 +328,7 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
   motion.addEventListener("change", updateParallax);
   touchPrimary.addEventListener("change", updateParallax);
   anyHover.addEventListener("change", updateParallax);
-  tiltButton.addEventListener("click", toggleTilt);
+  tiltButton.addEventListener("click", enableTilt);
   void updateParallax();
 </script>
 
