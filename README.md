@@ -47,6 +47,19 @@ EXPECTED_SITE_ORIGIN=https://dev.pakatagoh.com pnpm test
   organize-imports plugin, this setup does not automatically remove unused Astro
   imports.
 
+## About page photo depth maps
+
+The About page uses the checked-in depth PNGs in `public/images/`. Visitors do
+not run the depth model. When replacing either photo, regenerate the maps locally:
+
+```sh
+pnpm dlx img-auto-parallax-build@0.2.0 precompute \
+  src/assets/images/pg-fsae.jpg src/assets/images/pg-photography.jpg
+mv src/assets/images/pg-fsae.depth.png src/assets/images/pg-photography.depth.png public/images/
+```
+
+Commit the changed maps alongside the photos.
+
 ## Deployment
 
 Vercel deploys `staging` to <https://dev.pakatagoh.com>. Production is built from

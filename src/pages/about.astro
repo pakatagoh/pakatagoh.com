@@ -41,7 +41,10 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
           Formula 1 during race weekends.
         </p>
         <div class="flex flex-col items-stretch gap-8 sm:flex-row sm:justify-between sm:gap-10">
-          <div class="sm:flex-1">
+          <div
+            class="relative sm:flex-1"
+            data-parallax-depth="/images/pg-fsae.depth.png"
+          >
             <Image
               src={pgFsaeImage}
               alt="nus formula student"
@@ -50,7 +53,10 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
               loading="eager"
             />
           </div>
-          <div class="hidden sm:block sm:flex-1">
+          <div
+            class="relative hidden sm:block sm:flex-1"
+            data-parallax-depth="/images/pg-photography.depth.png"
+          >
             <Image
               src={pgPhotographyImage}
               alt="photography"
@@ -103,3 +109,72 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
     </div>
   </main>
 </GeneralLayout>
+
+<script>
+  const motion = matchMedia(
+    "(any-hover: hover) and (prefers-reduced-motion: no-preference)",
+  );
+  const photos = document.querySelectorAll<HTMLElement>(
+    "[data-parallax-depth]",
+  );
+
+  async function updateParallax() {
+    if (!motion.matches || !navigator.gpu) {
+      for (const photo of photos)
+        photo.querySelector("img-auto-parallax")?.remove();
+      return;
+    }
+
+    try {
+      await import("img-auto-parallax/define");
+    } catch {
+      return; // The original Astro images are still visible.
+    }
+    if (!motion.matches) return;
+
+    for (const photo of photos) {
+      const image = photo.querySelector("img");
+      const depth = photo.dataset.parallaxDepth;
+      if (!image || !depth || photo.querySelector("img-auto-parallax"))
+        continue;
+
+      const parallax = document.createElement("img-auto-parallax");
+      parallax.setAttribute("aria-hidden", "true");
+      parallax.setAttribute("alt", "");
+      parallax.setAttribute("src-depth", depth);
+      parallax.setAttribute("trigger", "self-hover");
+      for (const name of [
+        "loading",
+        "decoding",
+        "width",
+        "height",
+        "sizes",
+        "srcset",
+        "src",
+      ]) {
+        const value = image.getAttribute(name);
+        if (value !== null) parallax.setAttribute(name, value);
+      }
+      photo.append(parallax);
+    }
+  }
+
+  motion.addEventListener("change", updateParallax);
+  void updateParallax();
+</script>
+
+<style>
+  [data-parallax-depth] > :global(img-auto-parallax) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    visibility: hidden;
+  }
+
+  /* Keep the fallback visible and interactive until the effect is ready. */
+  [data-parallax-depth] > :global(img-auto-parallax[data-state="ready"]) {
+    visibility: visible;
+  }
+</style>
