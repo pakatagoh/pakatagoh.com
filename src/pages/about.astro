@@ -50,6 +50,7 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
               alt="nus formula student"
               class="not-prose relative m-0 aspect-square"
               layout="constrained"
+              quality={88}
               loading="eager"
             />
           </div>
@@ -62,6 +63,7 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
               alt="photography"
               class="not-prose relative m-0 aspect-square"
               layout="constrained"
+              quality={88}
             />
           </div>
         </div>
@@ -111,9 +113,8 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
 </GeneralLayout>
 
 <script>
-  const motion = matchMedia(
-    "(any-hover: hover) and (prefers-reduced-motion: no-preference)",
-  );
+  const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+  const touchPrimary = matchMedia("(hover: none) and (pointer: coarse)");
   const photos = document.querySelectorAll<HTMLElement>(
     "[data-parallax-depth]",
   );
@@ -142,7 +143,10 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
       parallax.setAttribute("aria-hidden", "true");
       parallax.setAttribute("alt", "");
       parallax.setAttribute("src-depth", depth);
-      parallax.setAttribute("trigger", "self-hover");
+      parallax.setAttribute(
+        "trigger",
+        touchPrimary.matches ? "both" : "self-hover",
+      );
       for (const name of [
         "loading",
         "decoding",
