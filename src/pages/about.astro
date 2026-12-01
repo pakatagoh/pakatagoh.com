@@ -67,6 +67,18 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
             />
           </div>
         </div>
+        <div data-tilt-controls hidden class="not-prose">
+          <button
+            type="button"
+            aria-describedby="about-tilt-hint"
+            class="min-h-11 cursor-pointer rounded-md border border-current px-3 py-2 text-sm font-medium text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:cursor-default dark:text-orange-300"
+          >
+            Tilt to explore
+          </button>
+          <p id="about-tilt-hint" role="status" class="mt-1 text-sm">
+            See the photo in depth by tilting your phone.
+          </p>
+        </div>
       </section>
 
       <section class="text-gray-700 dark:text-gray-300">
@@ -115,38 +127,173 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
 <script>
   const motion = matchMedia("(prefers-reduced-motion: no-preference)");
   const touchPrimary = matchMedia("(hover: none) and (pointer: coarse)");
+  const anyHover = matchMedia("(any-hover: hover)");
   const photos = document.querySelectorAll<HTMLElement>(
     "[data-parallax-depth]",
   );
+  const controls = document.querySelector<HTMLElement>("[data-tilt-controls]")!;
+  const tiltButton = controls.querySelector("button")!;
+  const hint = controls.querySelector("p")!;
+  let parallaxLibrary: typeof import("img-auto-parallax") | undefined;
+  let tiltState:
+    | "off"
+    | "requesting"
+    | "checking"
+    | "on"
+    | "denied"
+    | "unavailable" = "off";
+  let tiltAttempt: AbortController | undefined;
 
-  async function updateParallax() {
-    if (!motion.matches || !navigator.gpu) {
-      for (const photo of photos)
-        photo.querySelector("img-auto-parallax")?.remove();
+  function canOfferTilt() {
+    return (
+      touchPrimary.matches &&
+      motion.matches &&
+      !!navigator.gpu &&
+      "DeviceOrientationEvent" in window
+    );
+  }
+
+  function updateControls() {
+    controls.hidden = !canOfferTilt() || !parallaxLibrary;
+    const [label, message, disabled] = (
+      {
+        off: [
+          "Tilt to explore",
+          "See the photo in depth by tilting your phone.",
+          false,
+        ],
+        requesting: [
+          "Tilt to explore",
+          "Allow motion access to try the effect.",
+          true,
+        ],
+        checking: ["Tilt to explore", "Checking for phone motion…", true],
+        on: ["Turn off motion", "Tilt your phone to move the photo.", false],
+        denied: [
+          "Tilt unavailable",
+          "Motion access wasn’t granted. You can still view the photo.",
+          true,
+        ],
+        unavailable: [
+          "Tilt unavailable",
+          "The motion effect isn’t available on this device.",
+          true,
+        ],
+      } as const
+    )[tiltState];
+    tiltButton.textContent = label;
+    hint.textContent = message;
+    tiltButton.setAttribute("aria-disabled", String(disabled));
+  }
+
+  function waitForOrientation(signal: AbortSignal) {
+    return new Promise<boolean>((resolve) => {
+      function finish(received: boolean) {
+        clearTimeout(timeout);
+        window.removeEventListener("deviceorientation", onOrientation);
+        signal.removeEventListener("abort", onAbort);
+        resolve(received);
+      }
+      function onAbort() {
+        finish(false);
+      }
+      function onOrientation(event: DeviceOrientationEvent) {
+        if (Number.isFinite(event.beta) && Number.isFinite(event.gamma))
+          finish(true);
+      }
+      const timeout = window.setTimeout(onAbort, 2500);
+      window.addEventListener("deviceorientation", onOrientation);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  async function toggleTilt() {
+    if (!canOfferTilt() || !parallaxLibrary) return;
+    if (tiltState === "on") {
+      tiltState = "off";
+    } else if (tiltState === "off") {
+      const attempt = new AbortController();
+      tiltAttempt = attempt;
+      tiltState = "requesting";
+      // Invoke before yielding so iOS sees the button's user gesture.
+      const current = parallaxLibrary.getGyroPermission();
+      const permission =
+        current === "prompt"
+          ? parallaxLibrary.requestGyroPermission()
+          : current;
+      updateControls();
+      const result = await permission;
+      if (attempt.signal.aborted) return;
+      if (result === "granted" || result === "not-required") {
+        tiltState = "checking";
+        updateControls();
+        const receivedReading = await waitForOrientation(attempt.signal);
+        if (attempt.signal.aborted) return;
+        tiltState = receivedReading ? "on" : "unavailable";
+      } else {
+        tiltState = result === "denied" ? "denied" : "unavailable";
+      }
+      tiltAttempt = undefined;
+    } else {
       return;
     }
+    void updateParallax();
+  }
 
-    try {
-      await import("img-auto-parallax/define");
-    } catch {
-      return; // The original Astro images are still visible.
+  async function updateParallax() {
+    if (!canOfferTilt() && (tiltState === "on" || tiltAttempt)) {
+      tiltAttempt?.abort();
+      tiltAttempt = undefined;
+      tiltState = "off";
     }
-    if (!motion.matches) return;
+    if (motion.matches && navigator.gpu && !parallaxLibrary) {
+      try {
+        parallaxLibrary = await import("img-auto-parallax");
+      } catch {
+        return; // The original Astro images are still visible.
+      }
+    }
+    updateControls();
+    const trigger =
+      !motion.matches || !navigator.gpu
+        ? null
+        : tiltState === "on" && canOfferTilt()
+          ? "both"
+          : !touchPrimary.matches || anyHover.matches
+            ? "self-hover"
+            : null;
+    if (trigger) parallaxLibrary?.defineImgAutoParallax();
 
     for (const photo of photos) {
+      const current = photo.querySelector("img-auto-parallax");
+      if (!trigger) {
+        current?.remove();
+        continue;
+      }
+      if (current) {
+        if (current.getAttribute("trigger") !== trigger)
+          current.setAttribute("trigger", trigger);
+        continue;
+      }
       const image = photo.querySelector("img");
       const depth = photo.dataset.parallaxDepth;
-      if (!image || !depth || photo.querySelector("img-auto-parallax"))
-        continue;
+      if (!image || !depth) continue;
 
       const parallax = document.createElement("img-auto-parallax");
       parallax.setAttribute("aria-hidden", "true");
       parallax.setAttribute("alt", "");
       parallax.setAttribute("src-depth", depth);
-      parallax.setAttribute(
-        "trigger",
-        touchPrimary.matches ? "both" : "self-hover",
-      );
+      parallax.setAttribute("trigger", trigger);
+      // Block touch from steering or resetting hover without canceling scrolling.
+      for (const type of ["pointermove", "pointerleave"] as const) {
+        parallax.addEventListener(
+          type,
+          (event) => {
+            if (event.pointerType === "touch") event.stopImmediatePropagation();
+          },
+          { capture: true },
+        );
+      }
       for (const name of [
         "loading",
         "decoding",
@@ -159,11 +306,22 @@ import GeneralLayout from "../layouts/GeneralLayout.astro";
         const value = image.getAttribute(name);
         if (value !== null) parallax.setAttribute(name, value);
       }
+      if (photo === photos[0]) {
+        parallax.addEventListener("parallax-error", () => {
+          if (tiltState === "on") {
+            tiltState = "unavailable";
+            void updateParallax();
+          }
+        });
+      }
       photo.append(parallax);
     }
   }
 
   motion.addEventListener("change", updateParallax);
+  touchPrimary.addEventListener("change", updateParallax);
+  anyHover.addEventListener("change", updateParallax);
+  tiltButton.addEventListener("click", toggleTilt);
   void updateParallax();
 </script>
 
