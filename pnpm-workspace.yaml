@@ -2,10 +2,6 @@ allowBuilds:
   "@tailwindcss/oxide": true
   esbuild: true
   sharp: true
-  # The parallax effect uses the browser's WebGPU, not native Node bindings.
-  "@vgpu/adapter-node": false
-  protobufjs: false
-  webgpu: false
 
 # Explicitly requested latest Astro releases; keep the default release-age
 # protection for all other packages. Remove after these releases are 24h old.
@@ -18,7 +14,6 @@ minimumReleaseAgeExclude:
   - "@astrojs/telemetry@3.4.2"
   - "@astrojs/vercel@11.0.17"
   - "astro@7.4.3"
-  - img-auto-parallax@0.2.0
 
 # Temporary same-major security floors for pinned transitive dependencies.
 # Remove as upstream packages adopt patched releases.

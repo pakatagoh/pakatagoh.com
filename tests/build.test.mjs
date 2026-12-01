@@ -42,21 +42,6 @@ for (const route of routes) {
   });
 }
 
-test("About photos are rendered as static images with precomputed depth maps", () => {
-  const html = readFileSync(join(staticDir, "about/index.html"), "utf8");
-  for (const photo of ["pg-fsae", "pg-photography"]) {
-    const map = `/images/${photo}.depth.png`;
-    assert.match(
-      html,
-      new RegExp(
-        `data-parallax-depth="${map.replaceAll(".", "\\.")}"[^>]*>\\s*<img\\b[^>]*src="/_astro/${photo}\\.`,
-      ),
-    );
-    const png = readFileSync(join(staticDir, map));
-    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-  }
-});
-
 test("Tailwind CSS and typography are emitted", () => {
   const styles = readdirSync(join(staticDir, "_astro"))
     .filter((name) => name.endsWith(".css"))
